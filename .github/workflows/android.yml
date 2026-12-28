@@ -9,7 +9,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -28,22 +27,39 @@ jobs:
       - name: Extract and build ASTRA
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -print -quit)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Không tìm thấy file ZIP"
-            exit 1
-          fi
-
+          test -n "$ZIP_FILE"
           mkdir source
           unzip -q "$ZIP_FILE" -d source
 
           PROJECT_FILE=$(find source -name settings.gradle.kts -print -quit)
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "Không tìm thấy dự án Android"
-            exit 1
-          fi
-
+          test -n "$PROJECT_FILE"
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
           cd "$PROJECT_DIR"
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+
+          block = """compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }"""
+
+          if re.search(r'compileOptions\s*\{[^}]*\}', s, re.S):
+              s = re.sub(
+                  r'compileOptions\s*\{[^}]*\}',
+                  block, s, count=1, flags=re.S
+              )
+          else:
+              s = re.sub(r'android\s*\{', 'android {\n    ' + block, s, count=1)
+
+          p.write_text(s)
+          print("Java target updated to 17")
+          PY
+
           gradle assembleDebug
 
       - name: Upload APK
