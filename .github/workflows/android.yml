@@ -4,11 +4,17 @@ name: Build ASTRA Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -24,15 +30,28 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Extract and build ASTRA
+      - name: Extract and prepare ASTRA
+        shell: bash
         run: |
+          set -e
+
           ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -print -quit)
-          test -n "$ZIP_FILE"
-          mkdir source
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Source ZIP not found"
+            exit 1
+          fi
+
+          mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
           PROJECT_FILE=$(find source -name settings.gradle.kts -print -quit)
-          test -n "$PROJECT_FILE"
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: Android project not found"
+            exit 1
+          fi
+
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
           cd "$PROJECT_DIR"
 
@@ -41,9 +60,13 @@ jobs:
           import re
 
           p = Path("app/build.gradle.kts")
+
+          if not p.exists():
+              raise SystemExit("ERROR: app/build.gradle.kts not found")
+
           s = p.read_text()
 
-          block = """compileOptions {
+          java_block = """compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }"""
@@ -51,19 +74,41 @@ jobs:
           if re.search(r'compileOptions\s*\{[^}]*\}', s, re.S):
               s = re.sub(
                   r'compileOptions\s*\{[^}]*\}',
-                  block, s, count=1, flags=re.S
+                  java_block,
+                  s,
+                  count=1,
+                  flags=re.S
               )
           else:
-              s = re.sub(r'android\s*\{', 'android {\n    ' + block, s, count=1)
+              s = re.sub(
+                  r'android\s*\{',
+                  'android {\n    ' + java_block,
+                  s,
+                  count=1
+              )
+
+          dependency = 'implementation("androidx.core:core-ktx:1.15.0")'
+
+          if dependency not in s:
+              if re.search(r'dependencies\s*\{', s):
+                  s = re.sub(
+                      r'dependencies\s*\{',
+                      lambda m: m.group(0) + '\n    ' + dependency,
+                      s,
+                      count=1
+                  )
+              else:
+                  s += '\ndependencies {\n    ' + dependency + '\n}\n'
 
           p.write_text(s)
-          print("Java target updated to 17")
+          print("ASTRA configuration updated successfully")
           PY
 
           gradle assembleDebug
 
-      - name: Upload APK
+      - name: Upload ASTRA APK
         uses: actions/upload-artifact@v4
         with:
           name: ASTRA-debug-APK
           path: source/**/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
